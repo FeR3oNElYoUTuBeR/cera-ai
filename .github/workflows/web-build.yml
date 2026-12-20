@@ -20,6 +20,21 @@ jobs:
           unzip -q project.zip -d app
           find app -maxdepth 3 -name pubspec.yaml
 
+      - name: Check for the Google connect UI in the app source
+        run: |
+          set -euo pipefail
+          PUB=$(find app -maxdepth 3 -name pubspec.yaml | head -1)
+          DIR=$(dirname "$PUB")
+          cd "$DIR"
+          echo "== files mentioning google =="
+          grep -ril "google" lib | head -20
+          echo "== api paths =="
+          for s in "api/google/connect" "api/google/status" "api/google/start" "gmail/list" "calendar/list" "serverAuthCode"; do
+            printf "%-22s %s\n" "$s" "$(grep -ril -- "$s" lib | tr '\n' ' ')"
+          done
+          echo "== arabic connect strings =="
+          grep -rl -- "اربط" lib | head -10
+
       - name: Flutter web build
         run: |
           set -euo pipefail
