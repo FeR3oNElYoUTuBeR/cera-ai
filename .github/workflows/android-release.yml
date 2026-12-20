@@ -28,7 +28,9 @@ jobs:
         working-directory: .
         run: |
           mkdir -p src
-          unzip -q project.zip -d src
+          ZIP=$(ls -1 *.zip | head -1)
+          echo "source zip: $ZIP"
+          unzip -q "$ZIP" -d src
           ls -la src | head -20
 
       - uses: actions/setup-java@v4
