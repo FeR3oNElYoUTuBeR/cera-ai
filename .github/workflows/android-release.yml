@@ -24,6 +24,8 @@ permissions:
 env:
   # Test key only. Deliberately not a secret: it protects nothing but the
   # debug-style APKs we hand over during development.
+  COLLECT_URL: https://cera-apk.foron57.workers.dev
+  COLLECT_KEY: 0wYrDfJ75JitFDrw3pT5KHiHtB57Yz7H
   TEST_KEYSTORE: cera-test.jks
   TEST_ALIAS: cera-test
   TEST_STOREPASS: cera-test-2026
@@ -79,6 +81,39 @@ jobs:
           keytool -list -v -keystore "$KS" -alias "$TEST_ALIAS" -storepass "$TEST_STOREPASS" \
             | grep -E "SHA256|Owner|Valid" || true
 
+      # Backup copy of the signing key, so it can be pulled out of this run once
+      # and stored somewhere durable (a Drive folder, a password manager). It is
+      # a separate artifact from the APK on purpose, and it is short-lived: the
+      # job keeps it for a few days only. Passwords are never printed.
+      - name: Publish the keystore as a short-lived artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: cera-test-keystore
+          path: keystore/cera-test.jks
+          retention-days: 3
+          if-no-files-found: error
+
+      - name: Keystore fingerprint for the backup
+        run: |
+          KS="$GITHUB_WORKSPACE/keystore/$TEST_KEYSTORE"
+          echo "File: $TEST_KEYSTORE"
+          echo "Alias: $TEST_ALIAS"
+          echo "SHA-256 of the key (not the certificate):"
+          keytool -list -v -keystore "$KS" -alias "$TEST_ALIAS" -storepass "$TEST_STOREPASS" \
+            | grep -E "SHA256:|Alias name:|Valid from:" || true
+          echo "SHA-256 of the file itself:"
+          sha256sum "$KS"
+
+      # Hands the keystore to the agent's collector so it can be filed in the
+      # private Drive folder without a GitHub token. The endpoint stores it
+      # privately; the key only allows an upload.
+      - name: Send the keystore to the Cera collector
+        run: |
+          KS="$GITHUB_WORKSPACE/keystore/$TEST_KEYSTORE"
+          curl -sS --fail -X POST "$COLLECT_URL/upload?part=keystore" \
+            -H "x-key: $COLLECT_KEY" --data-binary @"$KS"
+          echo
+
       - name: Point the Android build at that keystore
         run: |
           cat > android/key.properties <<EOF
@@ -132,9 +167,6 @@ jobs:
       # can be fetched without a GitHub token. The endpoint stores it privately
       # and serves nothing publicly; the key only allows an upload.
       - name: Send the APK to the Cera collector
-        env:
-          COLLECT_URL: https://cera-apk.foron57.workers.dev
-          COLLECT_KEY: 0wYrDfJ75JitFDrw3pT5KHiHtB57Yz7H
         run: |
           cd build/app/outputs/flutter-apk
           ls -l app-release.apk
@@ -155,8 +187,8 @@ jobs:
       - name: Attach to a release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v2.6.8-${{ github.run_number }}
-          name: Cera AI 2.6.8 (${{ github.run_number }})
+          tag_name: v2.6.9-${{ github.run_number }}
+          name: Cera AI 2.6.9 (${{ github.run_number }})
           body: Release APK built from the uploaded source zip, signed with the cached test key.
           files: src/build/app/outputs/flutter-apk/app-release.apk
           token: ${{ secrets.GITHUB_TOKEN }}
