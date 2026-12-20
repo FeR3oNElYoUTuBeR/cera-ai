@@ -1,0 +1,45 @@
+name: web-build
+
+on:
+  workflow_dispatch:
+
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Unzip project
+        run: |
+          set -euo pipefail
+          unzip -q project.zip -d app
+          find app -maxdepth 3 -name pubspec.yaml
+
+      - name: Flutter web build
+        run: |
+          set -euo pipefail
+          PUB=$(find app -maxdepth 3 -name pubspec.yaml | head -1)
+          DIR=$(dirname "$PUB")
+          echo "project dir: $DIR"
+          cd "$DIR"
+          flutter --version
+          flutter config --enable-web
+          flutter pub get
+          flutter build web --release
+          ls -la build/web | head -20
+
+      - name: Deploy to Cloudflare Pages
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: 53d6059c1bba0c2cb6a562a8a3328468
+        run: |
+          set -euo pipefail
+          PUB=$(find app -maxdepth 3 -name pubspec.yaml | head -1)
+          DIR=$(dirname "$PUB")
+          cd "$DIR"
+          npx --yes wrangler@3 pages deploy build/web --project-name cera-app --branch main --commit-dirty=true
