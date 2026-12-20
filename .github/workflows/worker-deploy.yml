@@ -6,7 +6,7 @@ on:
       code_url:
         description: Public URL of the Worker source file
         required: true
-        default: "https://drive.usercontent.google.com/download?id=11Zf22oDZT5U0FEHm93swkvWRHdYs_ue9&export=download&confirm=t"
+        default: "https://drive.usercontent.google.com/download?id=15YX25Qbezzxx75QDgGyLqvhl_neUbsqC&export=download&confirm=t"
 
 jobs:
   deploy:
@@ -20,7 +20,7 @@ jobs:
           head -c 120 /tmp/worker.js
           echo
           grep -q 'export default' /tmp/worker.js
-          grep -q 'handleGoogleCallback' /tmp/worker.js
+          grep -q 'handleGoogleConnect' /tmp/worker.js
           grep -q 'handleGmailSend' /tmp/worker.js
           echo "source looks like the assistant-api worker"
 
@@ -29,18 +29,18 @@ jobs:
           CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
           ACCOUNT: 53d6059c1bba0c2cb6a562a8a3328468
           SCRIPT: assistant-api
-          MODULE: assistant-api.2812.js
+          MODULE: assistant-api.2813.js
         run: |
           set -euo pipefail
           cp /tmp/worker.js "$MODULE"
           printf '{"main_module":"%s"}' "$MODULE" > /tmp/meta.json
-          curl -fsS -X PUT "https://api.cloudflare.com/client/v4/accounts/$ACCOUNT/workers/scripts/$SCRIPT/content" \
+          curl -sS -X PUT "https://api.cloudflare.com/client/v4/accounts/$ACCOUNT/workers/scripts/$SCRIPT/content" \
             -H "Authorization: Bearer $CF_API_TOKEN" \
             -F "metadata=@/tmp/meta.json;type=application/json" \
             -F "$MODULE=@$MODULE;type=application/javascript+module" \
             -o /tmp/deploy.json
-          cat /tmp/deploy.json
-          grep -q '"success":true' /tmp/deploy.json
+          jq -e '.success == true' /tmp/deploy.json
+          jq -r '.result.id, .result.etag' /tmp/deploy.json
           echo "deployed"
 
       - name: Set Worker secrets
@@ -56,10 +56,10 @@ jobs:
           CSEC=$(printf '%s' "$CREDS" | jq -r .client_secret)
           TKEY=$(printf '%s' "$CREDS" | jq -r .token_key)
           put() {
-            curl -fsS -X PUT "https://api.cloudflare.com/client/v4/accounts/$ACCOUNT/workers/scripts/$SCRIPT/secrets" \
+            curl -sS -X PUT "https://api.cloudflare.com/client/v4/accounts/$ACCOUNT/workers/scripts/$SCRIPT/secrets" \
               -H "Authorization: Bearer $CF_API_TOKEN" \
               -F "name=$1" -F "text=$2" -F "type=secret_text" -o /tmp/sec.json
-            grep -q '"success":true' /tmp/sec.json
+            jq -e '.success == true' /tmp/sec.json > /dev/null
             echo "secret set: $1"
           }
           put GOOGLE_CLIENT_ID "$CID"
