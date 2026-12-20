@@ -41,14 +41,37 @@ jobs:
           channel: stable
           cache: true
 
+      # The project's gradle.properties is tuned for a 1 CPU / 2 GiB build box
+      # (448 MB heap, one worker, serial GC). On a runner that starves the
+      # compiler and the Gradle daemon dies mid-build, so size it for the runner.
+      - name: Size Gradle for the runner
+        run: |
+          cat > android/gradle.properties <<'PROPS'
+          org.gradle.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=1g -XX:ReservedCodeCacheSize=256m -Dfile.encoding=UTF-8
+          org.gradle.workers.max=2
+          org.gradle.parallel=false
+          org.gradle.caching=true
+          org.gradle.vfs.watch=false
+          org.gradle.daemon=false
+          kotlin.compiler.execution.strategy=in-process
+          kotlin.incremental=true
+          android.useAndroidX=true
+          android.nonTransitiveRClass=true
+          android.newDsl=false
+          android.builtInKotlin=false
+          PROPS
+          cat android/gradle.properties
+
       - name: Dependencies
         run: flutter pub get
 
       - name: Analyze
         run: flutter analyze --no-fatal-infos --no-fatal-warnings
 
+      # His phone is arm64, so build only that target: a third of the AOT work
+      # and a smaller APK.
       - name: Build release APK
-        run: flutter build apk --release
+        run: flutter build apk --release --target-platform android-arm64
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
