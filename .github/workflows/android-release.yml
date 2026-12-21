@@ -163,11 +163,19 @@ jobs:
             --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true \
             --out "$OUT" "$ALIGNED"
           rm -f "$ALIGNED"
-          "$BT/apksigner" verify --verbose --print-certs "$OUT" | tee verify.txt
+          # --min-sdk-version 21 forces apksigner to check the v1 scheme too.
+          # Left to the APK's own minSdk (24) it skips v1 and prints "false"
+          # even when a valid v1 signature is present.
+          "$BT/apksigner" verify --min-sdk-version 21 --verbose --print-certs "$OUT" | tee verify.txt
           grep -q "^Verifies$" verify.txt
           grep -q "Verified using v1 scheme (JAR signing): true" verify.txt
           grep -q "Verified using v2 scheme (APK Signature Scheme v2): true" verify.txt
           grep -q "Verified using v3 scheme (APK Signature Scheme v3): true" verify.txt
+          unzip -l "$OUT" | grep -q "META-INF/MANIFEST.MF"
+          unzip -l "$OUT" | grep -Eq "META-INF/[A-Za-z0-9_-]+[.]SF"
+          unzip -l "$OUT" | grep -Eq "META-INF/[A-Za-z0-9_-]+[.](RSA|EC|DSA)"
+          echo "v1 signature files present:"
+          unzip -l "$OUT" | grep -E "META-INF/(MANIFEST[.]MF|[A-Za-z0-9_-]+[.](SF|RSA|EC|DSA))"
           echo "signed and verified"
           sha256sum "$OUT"
           ls -l "$OUT"
