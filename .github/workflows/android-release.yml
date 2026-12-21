@@ -1,5 +1,6 @@
 name: android-release
 
+
 # Builds the Cera AI release APK on GitHub's runners, where there is enough
 # memory for the AOT compile. The project travels as project.zip at the repo
 # root.
@@ -13,21 +14,25 @@ name: android-release
 # store build, use a real production keystore kept as a proper secret and never
 # in this file.
 
+
 on:
   workflow_dispatch:
   push:
     branches: [main]
 
+
 permissions:
   contents: write
 
+
 env:
-  # Test key only. Deliberately not a secret: it protects nothing but the
-  # debug-style APKs we hand over during development.
+  # Test key only, but the passwords still come from repository secrets so no
+  # credential is ever written in this file.
   TEST_KEYSTORE: cera-test.jks
   TEST_ALIAS: cera-test
-  TEST_STOREPASS: cera-test-2026
-  TEST_KEYPASS: cera-test-2026
+  TEST_STOREPASS: ${{ secrets.CERA_STOREPASS }}
+  TEST_KEYPASS: ${{ secrets.CERA_KEYPASS }}
+
 
 jobs:
   build:
@@ -40,6 +45,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+
       # The job's default working directory is src, which does not exist yet,
       # and the source zip sits at the repo root, so this one step runs there.
       - name: Unzip the project
@@ -51,6 +57,7 @@ jobs:
           unzip -q "$ZIP" -d src
           ls -la src | head -20
 
+
       # The signing key is kept in a repository secret so the certificate can
       # never change under us again. The cache below stays as a fast path.
       - name: Restore the keystore from the repository secret
@@ -60,6 +67,7 @@ jobs:
           printf '%s' "$CERA_KEYSTORE_B64" | base64 -d > "$GITHUB_WORKSPACE/keystore/$TEST_KEYSTORE"
           echo "Restored the keystore from the repository secret."
 
+
       # The cache restores the test keystore if it exists, and the post-job step
       # saves it the first time it is generated.
       - name: Restore the test keystore
@@ -68,6 +76,7 @@ jobs:
         with:
           path: keystore
           key: cera-test-keystore-v1
+
 
       - name: Create the test keystore if it is missing
         run: |
@@ -88,17 +97,7 @@ jobs:
           keytool -list -v -keystore "$KS" -alias "$TEST_ALIAS" -storepass "$TEST_STOREPASS" \
             | grep -E "SHA256|Owner|Valid" || true
 
-      # Backup copy of the signing key, so it can be pulled out of this run once
-      # and stored somewhere durable (a Drive folder, a password manager). It is
-      # a separate artifact from the APK on purpose, and it is short-lived: the
-      # job keeps it for a few days only. Passwords are never printed.
-      - name: Publish the keystore as a short-lived artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: cera-test-keystore
-          path: keystore/cera-test.jks
-          retention-days: 3
-          if-no-files-found: error
+
 
       - name: Keystore fingerprint for the backup
         run: |
@@ -111,6 +110,7 @@ jobs:
           echo "SHA-256 of the file itself:"
           sha256sum "$KS"
 
+
       - name: Point the Android build at that keystore
         run: |
           cat > android/key.properties <<EOF
@@ -120,21 +120,26 @@ jobs:
           storeFile=$GITHUB_WORKSPACE/keystore/$TEST_KEYSTORE
           EOF
 
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
+
 
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
           cache: true
 
+
       - name: Dependencies
         run: flutter pub get
 
+
       - name: Analyze
         run: flutter analyze --no-fatal-infos --no-fatal-warnings
+
 
       # The project's gradle.properties is tuned for a 1 CPU / 2 GiB build box
       # (448 MB heap, one worker, serial GC). On a runner that starves the
@@ -157,8 +162,10 @@ jobs:
           PROPS
           cat android/gradle.properties
 
+
       - name: Build release APK
         run: flutter build apk --release --target-platform android-arm64 --obfuscate --split-debug-info=build/symbols
+
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -166,6 +173,7 @@ jobs:
           name: cera-ai-release-apk
           path: src/build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
+
 
       - name: Attach to a release
         uses: softprops/action-gh-release@v2
