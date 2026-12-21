@@ -141,11 +141,43 @@ jobs:
         run: flutter build apk --release --target-platform android-arm64 --obfuscate --split-debug-info=build/symbols
 
 
+      # Gradle signs while it assembles, which leaves v1 off on this project
+      # (minSdk 24 makes it optional) and some installers then call the package
+      # unsigned. So the APK is aligned and signed again here, in the one order
+      # that works (zipalign first, apksigner second), with all three schemes on,
+      # and the result is verified before anything is published. Nothing after
+      # this step may touch the bytes.
+      - name: Align, sign and verify the release APK
+        run: |
+          set -euo pipefail
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          echo "build-tools: $BT"
+          KS="$GITHUB_WORKSPACE/keystore/$TEST_KEYSTORE"
+          IN=build/app/outputs/flutter-apk/app-release.apk
+          ALIGNED=build/app/outputs/flutter-apk/app-release-aligned.apk
+          OUT=build/app/outputs/flutter-apk/app-release-signed.apk
+          "$BT/zipalign" -p -f 4 "$IN" "$ALIGNED"
+          "$BT/apksigner" sign \
+            --ks "$KS" --ks-key-alias "$TEST_ALIAS" \
+            --ks-pass env:TEST_STOREPASS --key-pass env:TEST_KEYPASS \
+            --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true \
+            --out "$OUT" "$ALIGNED"
+          rm -f "$ALIGNED"
+          "$BT/apksigner" verify --verbose --print-certs "$OUT" | tee verify.txt
+          grep -q "^Verifies$" verify.txt
+          grep -q "Verified using v1 scheme (JAR signing): true" verify.txt
+          grep -q "Verified using v2 scheme (APK Signature Scheme v2): true" verify.txt
+          grep -q "Verified using v3 scheme (APK Signature Scheme v3): true" verify.txt
+          echo "signed and verified"
+          sha256sum "$OUT"
+          ls -l "$OUT"
+
+
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: cera-ai-release-apk
-          path: src/build/app/outputs/flutter-apk/app-release.apk
+          path: src/build/app/outputs/flutter-apk/app-release-signed.apk
           if-no-files-found: error
 
 
@@ -155,5 +187,5 @@ jobs:
           tag_name: v2.8.0-${{ github.run_number }}
           name: Cera AI 2.8.0 (${{ github.run_number }})
           body: Release APK built from the uploaded source zip, signed with the cached test key.
-          files: src/build/app/outputs/flutter-apk/app-release.apk
+          files: src/build/app/outputs/flutter-apk/app-release-signed.apk
           token: ${{ secrets.GITHUB_TOKEN }}
