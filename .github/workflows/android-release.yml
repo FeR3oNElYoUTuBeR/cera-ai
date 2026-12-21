@@ -6,13 +6,12 @@ name: android-release
 # root.
 #
 # SIGNING (read this before changing anything):
-# This uses a TEST key, not a production one. The key is kept in the Actions
-# cache under a fixed key so every run signs with the same certificate and each
-# build installs over the previous one without an uninstall. If the cache entry
-# is ever evicted (GitHub drops entries unused for 7 days, or over the 10 GB
-# limit), the next run generates a NEW key and the certificate changes. For a
-# store build, use a real production keystore kept as a proper secret and never
-# in this file.
+# This uses a TEST key, not a production one. The keystore lives only in the
+# repository secret CERA_KEYSTORE_B64 and is decoded fresh on every run: nothing
+# caches it, publishes it, or writes it anywhere that outlives the job. The key
+# itself never changes, so every build signs with the same certificate and
+# installs over the previous one without an uninstall. For a store build, use a
+# real production keystore kept as a proper secret and never in this file.
 
 
 on:
@@ -58,45 +57,20 @@ jobs:
           ls -la src | head -20
 
 
-      # The signing key is kept in a repository secret so the certificate can
-      # never change under us again. The cache below stays as a fast path.
+      # The signing key exists only as a repository secret. Every run decodes
+      # it fresh; nothing caches it or writes it anywhere that outlives the
+      # job, so a leaked cache can never carry the key again.
       - name: Restore the keystore from the repository secret
-        if: ${{ env.CERA_KEYSTORE_B64 != '' }}
         run: |
+          if [ -z "$CERA_KEYSTORE_B64" ]; then
+            echo "CERA_KEYSTORE_B64 is not set; refusing to build an unsigned release."
+            exit 1
+          fi
           mkdir -p "$GITHUB_WORKSPACE/keystore"
           printf '%s' "$CERA_KEYSTORE_B64" | base64 -d > "$GITHUB_WORKSPACE/keystore/$TEST_KEYSTORE"
           echo "Restored the keystore from the repository secret."
-
-
-      # The cache restores the test keystore if it exists, and the post-job step
-      # saves it the first time it is generated.
-      - name: Restore the test keystore
-        id: keystore-cache
-        uses: actions/cache@v4
-        with:
-          path: keystore
-          key: cera-test-keystore-v1
-
-
-      - name: Create the test keystore if it is missing
-        run: |
-          mkdir -p "$GITHUB_WORKSPACE/keystore"
-          KS="$GITHUB_WORKSPACE/keystore/$TEST_KEYSTORE"
-          if [ ! -f "$KS" ]; then
-            echo "No cached test keystore: generating one (test key only)."
-            keytool -genkeypair -v \
-              -keystore "$KS" \
-              -alias "$TEST_ALIAS" \
-              -keyalg RSA -keysize 2048 -validity 10000 \
-              -storepass "$TEST_STOREPASS" -keypass "$TEST_KEYPASS" \
-              -dname "CN=Cera AI Test, O=Cera, L=Cairo, C=EG"
-          else
-            echo "Restored the cached test keystore."
-          fi
-          echo "SHA-256 of the signing certificate:"
-          keytool -list -v -keystore "$KS" -alias "$TEST_ALIAS" -storepass "$TEST_STOREPASS" \
+          keytool -list -v -keystore "$GITHUB_WORKSPACE/keystore/$TEST_KEYSTORE" -alias "$TEST_ALIAS" -storepass "$TEST_STOREPASS" \
             | grep -E "SHA256|Owner|Valid" || true
-
 
 
       - name: Keystore fingerprint for the backup
