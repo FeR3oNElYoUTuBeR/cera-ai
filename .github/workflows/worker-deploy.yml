@@ -39,6 +39,7 @@ jobs:
             -F "metadata=@/tmp/meta.json;type=application/json" \
             -F "$MODULE=@$MODULE;type=application/javascript+module" \
             -o /tmp/deploy.json
+          jq -c '{success, errors}' /tmp/deploy.json || true
           jq -e '.success == true' /tmp/deploy.json
           jq -r '.result.id, .result.etag' /tmp/deploy.json
           echo "deployed"
