@@ -1,0 +1,159 @@
+name: android-release
+
+
+# Builds the Cera AI release APK on GitHub's runners, where there is enough
+# memory for the AOT compile. The project travels as project.zip at the repo
+# root.
+#
+# SIGNING (read this before changing anything):
+# This uses a TEST key, not a production one. The keystore lives only in the
+# repository secret CERA_KEYSTORE_B64 and is decoded fresh on every run: nothing
+# caches it, publishes it, or writes it anywhere that outlives the job. The key
+# itself never changes, so every build signs with the same certificate and
+# installs over the previous one without an uninstall. For a store build, use a
+# real production keystore kept as a proper secret and never in this file.
+
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+
+permissions:
+  contents: write
+
+
+env:
+  # Test key only, but the passwords still come from repository secrets so no
+  # credential is ever written in this file.
+  TEST_KEYSTORE: cera-test.jks
+  TEST_ALIAS: cera-test
+  TEST_STOREPASS: ${{ secrets.CERA_STOREPASS }}
+  TEST_KEYPASS: ${{ secrets.CERA_KEYPASS }}
+
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      CERA_KEYSTORE_B64: ${{ secrets.CERA_KEYSTORE_B64 }}
+    defaults:
+      run:
+        working-directory: src
+    steps:
+      - uses: actions/checkout@v4
+
+
+      # The job's default working directory is src, which does not exist yet,
+      # and the source zip sits at the repo root, so this one step runs there.
+      - name: Unzip the project
+        working-directory: .
+        run: |
+          mkdir -p src
+          ZIP=$(ls -1 *.zip | head -1)
+          echo "source zip: $ZIP"
+          unzip -q "$ZIP" -d src
+          ls -la src | head -20
+
+
+      # The signing key exists only as a repository secret. Every run decodes
+      # it fresh; nothing caches it or writes it anywhere that outlives the
+      # job, so a leaked cache can never carry the key again.
+      - name: Restore the keystore from the repository secret
+        run: |
+          if [ -z "$CERA_KEYSTORE_B64" ]; then
+            echo "CERA_KEYSTORE_B64 is not set; refusing to build an unsigned release."
+            exit 1
+          fi
+          mkdir -p "$GITHUB_WORKSPACE/keystore"
+          printf '%s' "$CERA_KEYSTORE_B64" | base64 -d > "$GITHUB_WORKSPACE/keystore/$TEST_KEYSTORE"
+          echo "Restored the keystore from the repository secret."
+          keytool -list -v -keystore "$GITHUB_WORKSPACE/keystore/$TEST_KEYSTORE" -alias "$TEST_ALIAS" -storepass "$TEST_STOREPASS" \
+            | grep -E "SHA256|Owner|Valid" || true
+
+
+      - name: Keystore fingerprint for the backup
+        run: |
+          KS="$GITHUB_WORKSPACE/keystore/$TEST_KEYSTORE"
+          echo "File: $TEST_KEYSTORE"
+          echo "Alias: $TEST_ALIAS"
+          echo "SHA-256 of the key (not the certificate):"
+          keytool -list -v -keystore "$KS" -alias "$TEST_ALIAS" -storepass "$TEST_STOREPASS" \
+            | grep -E "SHA1:|SHA256:|Alias name:|Valid from:" || true
+          echo "SHA-256 of the file itself:"
+          sha256sum "$KS"
+
+
+      - name: Point the Android build at that keystore
+        run: |
+          cat > android/key.properties <<EOF
+          storePassword=$TEST_STOREPASS
+          keyPassword=$TEST_KEYPASS
+          keyAlias=$TEST_ALIAS
+          storeFile=$GITHUB_WORKSPACE/keystore/$TEST_KEYSTORE
+          EOF
+
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+
+      - name: Dependencies
+        run: flutter pub get
+
+
+      - name: Analyze
+        run: flutter analyze --no-fatal-infos --no-fatal-warnings
+
+
+      # The project's gradle.properties is tuned for a 1 CPU / 2 GiB build box
+      # (448 MB heap, one worker, serial GC). On a runner that starves the
+      # Kotlin compiler and the build dies, so size it for the runner.
+      - name: Size Gradle for the runner
+        run: |
+          cat > android/gradle.properties <<'PROPS'
+          org.gradle.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=1g -XX:ReservedCodeCacheSize=256m -Dfile.encoding=UTF-8
+          org.gradle.workers.max=2
+          org.gradle.parallel=false
+          org.gradle.caching=true
+          org.gradle.vfs.watch=false
+          org.gradle.daemon=false
+          kotlin.compiler.execution.strategy=in-process
+          kotlin.incremental=true
+          android.useAndroidX=true
+          android.nonTransitiveRClass=true
+          android.newDsl=false
+          android.builtInKotlin=false
+          PROPS
+          cat android/gradle.properties
+
+
+      - name: Build release APK
+        run: flutter build apk --release --target-platform android-arm64 --obfuscate --split-debug-info=build/symbols
+
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: cera-ai-release-apk
+          path: src/build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
+
+
+      - name: Attach to a release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v2.8.0-${{ github.run_number }}
+          name: Cera AI 2.8.0 (${{ github.run_number }})
+          body: Release APK built from the uploaded source zip, signed with the cached test key.
+          files: src/build/app/outputs/flutter-apk/app-release.apk
+          token: ${{ secrets.GITHUB_TOKEN }}
