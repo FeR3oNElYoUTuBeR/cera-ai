@@ -2,6 +2,11 @@ name: web-build
 
 on:
   workflow_dispatch:
+    inputs:
+      zip_url:
+        description: Public URL of the Flutter source zip
+        required: true
+        default: "https://drive.usercontent.google.com/download?id=1SaAUagyXumvStFLP32f63EGf5zE4xblG&export=download&confirm=t"
 
 jobs:
   web:
@@ -14,10 +19,13 @@ jobs:
           channel: stable
           cache: true
 
-      - name: Unzip project
+      - name: Fetch and unzip the app source
         run: |
           set -euo pipefail
-          unzip -q project.zip -d app
+          curl -fsSL "${{ inputs.zip_url }}" -o /tmp/src.zip
+          ls -la /tmp/src.zip
+          mkdir -p app
+          unzip -q /tmp/src.zip -d app
           find app -maxdepth 3 -name pubspec.yaml
 
       - name: Check for the Google connect UI in the app source
@@ -26,8 +34,6 @@ jobs:
           PUB=$(find app -maxdepth 3 -name pubspec.yaml | head -1)
           DIR=$(dirname "$PUB")
           cd "$DIR"
-          echo "== files mentioning google =="
-          grep -ril "google" lib | head -20
           echo "== api paths =="
           for s in "api/google/connect" "api/google/status" "api/google/start" "gmail/list" "calendar/list" "serverAuthCode"; do
             printf "%-22s %s\n" "$s" "$(grep -ril -- "$s" lib | tr '\n' ' ')"
@@ -47,6 +53,7 @@ jobs:
           flutter pub get
           flutter build web --release --base-href /app/
           ls -la build/web | head -20
+
       - name: Upload the web build to the Worker KV
         env:
           CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
@@ -83,4 +90,5 @@ jobs:
             --data-binary @/tmp/kv.json -o /tmp/kvres.json
           jq -e '.success == true' /tmp/kvres.json > /dev/null
           echo "uploaded to KV"
-          curl -fsS https://assistant-api.foron57.workers.dev/app/ -o /tmp/app.html && head -c 200 /tmp/app.html
+          curl -fsS https://assistant-api.foron57.workers.dev/app/ -o /tmp/app.html
+          head -c 300 /tmp/app.html
